@@ -40,7 +40,15 @@ const notificationSchema = new Schema({
     },
     audience: {
         type: String,
-        enum: ["user", "users", "all_users", "project", "role"],
+        enum: [
+            "user",
+            "users",
+            "all_users",
+            "project",
+            "role",
+            "team",
+            "teams",
+        ],
         required: true
     },
     audienceReference: {
