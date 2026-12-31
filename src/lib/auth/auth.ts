@@ -36,9 +36,10 @@ export const auth = betterAuth({
         "https://www.bytheway.uno",
     ],
 
-    database: mongodbAdapter(mongoDb, {
-        client: mongoClient,
-    }),
+    database: mongodbAdapter(mongoDb),
+    // database: mongodbAdapter(mongoDb, {
+    //     client: mongoClient,
+    // }),
 
     advanced: {
         database: {

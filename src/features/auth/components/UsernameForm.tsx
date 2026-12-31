@@ -14,7 +14,10 @@ export function UsernameForm({ currentUsername }: { currentUsername: string }) {
         setLoading(true)
 
         try {
-            const result = await authClient.updateUser({ username });
+            const result = await authClient.updateUser({
+                username: username,
+                displayUsername: username,
+            });
             if (result.error) {
                 setMessage(result.error.message || "Username update failed.")
                 return;
