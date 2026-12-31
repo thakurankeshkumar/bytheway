@@ -1,8 +1,6 @@
 import { headers } from "next/headers";
 import { requireSession } from "@/lib/auth/authorization";
 import { getMyProfile } from "@/features/users/users.service";
-import { success } from "zod";
-import { error } from "console";
 
 export const runtime = "nodejs"
 
