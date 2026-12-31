@@ -9,7 +9,8 @@
     "lint": "eslint",
     "test": "vitest",
     "test:run": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "admin:bootstrap": "node src/scripts/bootstrap-superadmin.mjs"
   },
   "dependencies": {
     "@better-auth/mongo-adapter": "^1.7.32",
