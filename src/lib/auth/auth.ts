@@ -2,6 +2,7 @@ import { betterAuth } from "better-auth";
 import { username } from "better-auth/plugins";
 import { APIError } from "better-auth/api";
 import { mongodbAdapter } from "@better-auth/mongo-adapter";
+import { ObjectId } from "mongodb";
 
 import { mongoClient, mongoDb } from "@/lib/db/mongodb";
 import { getEnv } from "@/lib/env";
@@ -18,23 +19,33 @@ const reservedUsernames = new Set([
     "root",
     "help",
     "security",
-    "stackline",
+    "bytheway",
 ]);
 
-const USERNAME_CHANGE_COOLDOWN_DAYS = 30;
-const DAY_IN_MS = 24 * 60 * 60 * 1000;
+const USERNAME_CHANGE_COOLDOWN_MS = 30 * 24 * 60 * 60 * 1000;
 
 export const auth = betterAuth({
-    appName: "Stackline",
+    appName: "ByTheWay",
 
     baseURL: env.BETTER_AUTH_URL,
     secret: env.BETTER_AUTH_SECRET,
 
-    trustedOrigins: [env.BETTER_AUTH_URL],
+    trustedOrigins: [
+        "http://localhost:3000",
+        "https://bytheway.uno",
+        "https://www.bytheway.uno",
+    ],
 
     database: mongodbAdapter(mongoDb, {
         client: mongoClient,
     }),
+
+    advanced: {
+        database: {
+            generateId: false,
+        },
+    },
+
     user: {
         modelName: "users",
         fields: {
@@ -43,13 +54,13 @@ export const auth = betterAuth({
         },
         additionalFields: {
             systemRole: {
-                type: ["user", "admin", "superadmin"],
+                type: "string",
                 required: false,
                 defaultValue: "user",
                 input: false,
             },
             status: {
-                type: ["active", "suspended", "disabled"],
+                type: "string",
                 required: false,
                 defaultValue: "active",
                 input: false,
@@ -63,24 +74,33 @@ export const auth = betterAuth({
     },
     emailAndPassword: {
         enabled: true,
+        minPasswordLength: 8,
+        maxPasswordLength: 128,
     },
     plugins: [
         username({
             minUsernameLength: 3,
             maxUsernameLength: 30,
-
+            validationOrder: {
+                username: "post-normalization",
+            },
             usernameValidator: (value) => {
                 const normalized = value.toLowerCase();
                 return (/^[a-z][a-z0-9_]{2,29}$/.test(normalized) && !reservedUsernames.has(normalized));
             },
-
-            validationOrder: {
-                username: "post-normalization",
-            },
         }),
     ],
+
     databaseHooks: {
         user: {
+            create: {
+                before: async (data) => ({
+                    data: {
+                        ...data,
+                        email: data.email.trim().toLowerCase(),
+                    },
+                }),
+            },
             update: {
                 before: async (data, ctx) => {
                     const requestedUsername = (
@@ -91,15 +111,30 @@ export const auth = betterAuth({
                         return { data };
                     }
 
-                    const currentUser = ctx?.context.session?.user as
-                        | {
-                            username?: string | null;
-                            usernameChangedAt?: Date | string | null;
-                        }
-                        | undefined;
+                    const userId = ctx?.context.session?.session?.userId;
 
-                    if (!currentUser?.username) {
-                        return { data };
+                    if (!userId || !ObjectId.isValid(userId)) {
+                        throw new APIError("UNAUTHORIZED", {
+                            message: "Authentication is required.",
+                        });
+                    }
+
+                    const currentUser = await mongoDb
+                        .collection("users")
+                        .findOne(
+                            { _id: new ObjectId(userId) },
+                            {
+                                projection: {
+                                    username: 1,
+                                    usernameChangedAt: 1,
+                                },
+                            }
+                        );
+
+                    if (!currentUser) {
+                        throw new APIError("UNAUTHORIZED", {
+                            message: "User account not found.",
+                        });
                     }
 
                     const nextUsername = requestedUsername.toLowerCase();
@@ -108,14 +143,12 @@ export const auth = betterAuth({
                         return { data };
                     }
 
-                    const lastChangedAt = currentUser.usernameChangedAt
-                        ? new Date(currentUser.usernameChangedAt)
-                        : null;
+                    const lastChangedAt = currentUser.usernameChangedAt;
 
                     if (
-                        lastChangedAt &&
+                        lastChangedAt instanceof Date &&
                         Date.now() - lastChangedAt.getTime() <
-                        USERNAME_CHANGE_COOLDOWN_DAYS * DAY_IN_MS
+                        USERNAME_CHANGE_COOLDOWN_MS
                     ) {
                         throw new APIError("BAD_REQUEST", {
                             message: "You can change your username once every 30 days.",

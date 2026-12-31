@@ -8,24 +8,20 @@ const userSchema = new Schema(
             trim: true,
             maxlength: 60,
         },
-
         email: {
             type: String,
             required: true,
             lowercase: true,
             trim: true,
         },
-
         emailVerified: {
             type: Boolean,
             default: false,
         },
-
         avatarUrl: {
             type: String,
             default: null,
         },
-
         username: {
             type: String,
             required: true,
@@ -34,31 +30,26 @@ const userSchema = new Schema(
             minlength: 3,
             maxlength: 30,
         },
-
         displayUsername: {
             type: String,
             default: null,
         },
-
         usernameChangedAt: {
             type: Date,
             default: null,
         },
-
         systemRole: {
             type: String,
             enum: ["user", "admin", "superadmin"],
             default: "user",
             required: true,
         },
-
         status: {
             type: String,
             enum: ["active", "suspended", "disabled"],
             default: "active",
             required: true,
         },
-
         lastLoginAt: {
             type: Date,
             default: null,
