@@ -75,6 +75,13 @@ export async function createInvitation(actorId: string, projectId: string, invit
         );
     }
 
+    if (actor.role === "admin" && role === "admin") {
+        throw new CollaborationError(
+            "Only the project owner can invite administrators.",
+            403
+        );
+    }
+
     const project = await Project.findOne({
         _id: projectId,
         deletedAt: null,
