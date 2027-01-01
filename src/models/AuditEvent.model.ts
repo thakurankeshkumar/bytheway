@@ -54,7 +54,7 @@ const auditEventSchema = new Schema({
         default: null,
         select: false,
     }
-}, { timestamps: { createdAt: true, updatedAt: false }, strict: "throw", immutable: true, })
+}, { timestamps: { createdAt: true, updatedAt: false }, strict: "throw", immutable: true, collection: "auditevents", })
 
 auditEventSchema.index({ actorId: 1, createdAt: -1 })
 auditEventSchema.index({ category: 1, createdAt: -1 })

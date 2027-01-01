@@ -19,3 +19,24 @@ export const respondToInvitationSchema = z.object({
 });
 
 export type CreateInvitationInput = z.infer<typeof createInvitationSchema>;
+
+
+
+export const updateEnvironmentPermissionsSchema = z.object({
+    environmentId: z.string().regex(/^[a-f\d]{24}$/i, "Invalid environment ID."),
+    permissions: z.object({
+        canView: z.boolean(),
+        canReveal: z.boolean(),
+        canEdit: z.boolean(),
+        canExport: z.boolean(),
+    }).strict().refine(
+        (permissions) =>
+            permissions.canView ||
+            (!permissions.canReveal &&
+                !permissions.canEdit &&
+                !permissions.canExport),
+        {
+            message: "Reveal, edit, and export permissions require view access.",
+        }
+    ),
+});

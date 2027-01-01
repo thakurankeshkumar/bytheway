@@ -15,7 +15,7 @@ const secretSchema = new Schema({
         type: String,
         required: true,
         trim: true,
-        maxlength: 255
+        maxlength: 128
     },
     keyNormalized: {
         type: String,
@@ -44,8 +44,10 @@ const secretSchema = new Schema({
         select: false,
     },
     keyVersion: {
-        type: String,
+        type: Number,
         required: true,
+        min: 1,
+        default: 1,
     },
     createdBy: {
         type: Schema.Types.ObjectId,
@@ -57,7 +59,7 @@ const secretSchema = new Schema({
         ref: "User",
         required: true,
     }
-}, { timestamps: true, strict: "throw" })
+}, { timestamps: true, strict: "throw", collection: "secrets" })
 
 
 secretSchema.index({ environmentId: 1, keyNormalized: 1 }, { unique: true });

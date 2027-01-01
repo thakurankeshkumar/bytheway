@@ -49,6 +49,28 @@ const projectMemberSchema = new Schema(
         environmentPermissions: {
             type: [environmentPermissionSchema],
             default: [],
+            validate: {
+                validator: (permissions: Array<{
+                    environmentId: Schema.Types.ObjectId;
+                    canView: boolean;
+                    canReveal: boolean;
+                    canEdit: boolean;
+                    canExport: boolean;
+                }>) => {
+                    const ids = permissions.map(
+                        (permission) => permission.environmentId.toString()
+                    );
+
+                    const uniqueIds = new Set(ids);
+
+                    return (
+                        uniqueIds.size === ids.length && permissions.every((permission) =>
+                            permission.canView || (!permission.canReveal && !permission.canEdit && !permission.canExport)
+                        )
+                    );
+                },
+                message: "Environment permissions must be unique and require view access.",
+            },
         },
         invitedBy: {
             type: Schema.Types.ObjectId,

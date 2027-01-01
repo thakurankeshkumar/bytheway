@@ -4,6 +4,7 @@ import { connectDB } from "@/lib/db/mongoose";
 import { Environment } from "@/models/Environment.model";
 import { Project } from "@/models/Project.model";
 import { ProjectMember } from "@/models/ProjectMember.model";
+import { AuditEvent } from "@/models/AuditEvent.model";
 
 export class EnvironmentError extends Error {
     constructor(message: string, public status: number) {
@@ -16,9 +17,10 @@ function validId(value: string) {
     return /^[a-f\d]{24}$/i.test(value);
 }
 
+
 async function getAccess(projectId: string, userId: string) {
-    if (!validId(projectId)) {
-        throw new EnvironmentError("Invalid project ID.", 400);
+    if (!validId(projectId) || !validId(userId)) {
+        throw new EnvironmentError("Invalid project or user ID.", 400);
     }
 
     const member = await ProjectMember.findOne({
@@ -32,6 +34,7 @@ async function getAccess(projectId: string, userId: string) {
 
     return member;
 }
+
 
 export async function createEnvironment(userId: string, projectId: string, input: { name: string; description: string }) {
     await connectDB();
@@ -47,13 +50,33 @@ export async function createEnvironment(userId: string, projectId: string, input
 
     const normalizedName = input.name.trim().toLowerCase();
 
-    const environment = await Environment.create({
-        projectId: new Types.ObjectId(projectId),
-        name: input.name.trim(),
-        normalizedName,
-        description: input.description,
-        createdBy: new Types.ObjectId(userId),
-    });
+
+    let environment;
+
+    try {
+        environment = await Environment.create({
+            projectId: new Types.ObjectId(projectId),
+            name: input.name.trim(),
+            normalizedName,
+            description: input.description,
+            createdBy: new Types.ObjectId(userId),
+        });
+    } catch (error) {
+        if (
+            typeof error === "object" &&
+            error !== null &&
+            "code" in error &&
+            error.code === 11000
+        ) {
+            throw new EnvironmentError(
+                "An environment with this name already exists.",
+                409
+            );
+        }
+
+        throw error;
+    }
+
 
     return {
         id: environment._id.toString(),
@@ -166,5 +189,141 @@ export async function deleteEnvironment(userId: string, projectId: string, envir
         throw new EnvironmentError("Environment not found.", 404);
     }
 
+
+    await ProjectMember.updateMany(
+        { projectId: new Types.ObjectId(projectId) },
+        {
+            $pull: {
+                environmentPermissions: {
+                    environmentId: new Types.ObjectId(environmentId),
+                },
+            },
+        }
+    );
+
     return { id: environmentId, deleted: true };
+}
+
+export async function updateEnvironmentPermissions(
+    actorId: string,
+    projectId: string,
+    targetUserId: string,
+    environmentId: string,
+    permissions: {
+        canView: boolean;
+        canReveal: boolean;
+        canEdit: boolean;
+        canExport: boolean;
+    }
+) {
+    await connectDB();
+
+    const actor = await getAccess(projectId, actorId);
+
+    if (!["owner", "admin"].includes(actor.role)) {
+        throw new EnvironmentError(
+            "You cannot manage environment permissions.",
+            403
+        );
+    }
+
+    if (!validId(targetUserId) || !validId(environmentId)) {
+        throw new EnvironmentError("Invalid user or environment ID.", 400);
+    }
+
+    const environmentObjectId = new Types.ObjectId(environmentId);
+    const targetObjectId = new Types.ObjectId(targetUserId);
+
+    const environment = await Environment.exists({
+        _id: environmentObjectId,
+        projectId: new Types.ObjectId(projectId),
+    });
+
+    if (!environment) {
+        throw new EnvironmentError("Environment not found.", 404);
+    }
+
+    const targetMember = await ProjectMember.findOne({
+        projectId: new Types.ObjectId(projectId),
+        userId: targetObjectId,
+    }).select("_id role");
+
+    if (!targetMember) {
+        throw new EnvironmentError("Project member not found.", 404);
+    }
+
+    if (targetMember.role === "owner") {
+        throw new EnvironmentError(
+            "The project owner always has full environment access.",
+            409
+        );
+    }
+
+    const permission = {
+        environmentId: environmentObjectId,
+        canView: permissions.canView,
+        canReveal: permissions.canReveal,
+        canEdit: permissions.canEdit,
+        canExport: permissions.canExport,
+    };
+
+    const updated = await ProjectMember.findOneAndUpdate(
+        {
+            projectId: new Types.ObjectId(projectId),
+            userId: targetObjectId,
+        },
+        [
+            {
+                $set: {
+                    environmentPermissions: {
+                        $concatArrays: [
+                            {
+                                $filter: {
+                                    input: {
+                                        $ifNull: ["$environmentPermissions", []],
+                                    },
+                                    as: "permission",
+                                    cond: {
+                                        $ne: [
+                                            "$$permission.environmentId",
+                                            environmentObjectId,
+                                        ],
+                                    },
+                                },
+                            },
+                            [permission],
+                        ],
+                    },
+                },
+            },
+        ],
+        { new: true }
+    ).select("_id");
+
+    if (!updated) {
+        throw new EnvironmentError("Project member not found.", 404);
+    }
+
+    try {
+        await AuditEvent.create({
+            actorId: new Types.ObjectId(actorId),
+            action: "environment_permissions_updated",
+            category: "collaboration",
+            targetType: "project_member",
+            targetId: targetUserId,
+            projectId: new Types.ObjectId(projectId),
+            metadata: {
+                environmentId,
+                permissions,
+            },
+        });
+    } catch (error) {
+        console.error("Failed to audit environment permission update:", error);
+    }
+
+    return {
+        userId: targetUserId,
+        environmentId,
+        permissions,
+    };
 }
