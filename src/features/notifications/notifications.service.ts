@@ -303,6 +303,12 @@ export async function createAnnouncement(actorId: string, input: CreateAnnouncem
     let projectId: Types.ObjectId | null = null;
     let audience: CreateNotificationData["audience"];
 
+    if (input.scheduledAt && input.scheduledAt > new Date()) {
+        throw new NotificationError(
+            "Scheduled announcements are not supported yet."
+        );
+    }
+
     if (target.audience === "all_users") {
         audience = "all_users";
 
@@ -386,60 +392,105 @@ export async function createAnnouncement(actorId: string, input: CreateAnnouncem
 // List notifications for the current user
 // -----------------------------------------------------
 
-export async function listNotifications(userId: string, input: ListNotificationsInput) {
+
+export async function listNotifications(
+    userId: string,
+    input: ListNotificationsInput
+) {
     if (!validId(userId)) {
         throw new NotificationError("Invalid user ID.");
     }
 
-    const filter: Record<string, unknown> = {
+    const now = new Date();
+
+    const recipientFilter: Record<string, unknown> = {
         userId: toObjectId(userId),
     };
 
     if (input.unreadOnly === "true") {
-        filter.readAt = null;
+        recipientFilter.readAt = null;
     }
 
     if (input.includeArchived !== "true") {
-        filter.archivedAt = null;
+        recipientFilter.archivedAt = null;
     }
 
-    const now = new Date();
+    const notificationLookup = {
+        $lookup: {
+            from: "notifications",
+            localField: "notificationId",
+            foreignField: "_id",
+            as: "notification",
+        },
+    };
 
-    const [recipients, total, unreadCount] = await Promise.all([
-        NotificationRecipient.find(filter)
-            .sort({ createdAt: -1 })
-            .skip((input.page - 1) * input.limit)
-            .limit(input.limit)
-            .populate({
-                path: "notificationId",
-                match: {
-                    $or: [
-                        { expiresAt: null },
-                        { expiresAt: { $gt: now } },
+    const notificationVisibility = {
+        $match: {
+            "notification.0": { $exists: true },
+        },
+    };
+
+    const notificationPipeline = [
+        {
+            $match: {
+                $or: [
+                    { "notification.expiresAt": null },
+                    { "notification.expiresAt": { $gt: now } },
+                ],
+                "notification.status": "sent",
+            },
+        },
+    ];
+
+    const [result, unreadResult] = await Promise.all([
+        NotificationRecipient.aggregate([
+            { $match: recipientFilter },
+            notificationLookup,
+            { $unwind: "$notification" },
+            ...notificationPipeline,
+            {
+                $facet: {
+                    items: [
+                        { $sort: { createdAt: -1 } },
+                        { $skip: (input.page - 1) * input.limit },
+                        { $limit: input.limit },
+                        {
+                            $project: {
+                                recipientId: "$_id",
+                                notification: "$notification",
+                                deliveredAt: 1,
+                                readAt: 1,
+                                archivedAt: 1,
+                            },
+                        },
                     ],
+                    total: [{ $count: "count" }],
                 },
-                select: "-idempotencyKey",
-            }).lean(),
+            },
+        ]),
 
-        NotificationRecipient.countDocuments(filter),
-
-        NotificationRecipient.countDocuments({
-            userId: toObjectId(userId),
-            readAt: null,
-            archivedAt: null,
-        }),
+        NotificationRecipient.aggregate([
+            {
+                $match: {
+                    userId: toObjectId(userId),
+                    readAt: null,
+                    archivedAt: null,
+                },
+            },
+            notificationLookup,
+            { $unwind: "$notification" },
+            ...notificationPipeline,
+            { $count: "count" },
+        ]),
     ]);
 
-    const items = recipients.filter((recipient) => recipient.notificationId).map((recipient) => ({
-        recipientId: recipient._id,
-        notification: recipient.notificationId,
-        deliveredAt: recipient.deliveredAt,
-        readAt: recipient.readAt,
-        archivedAt: recipient.archivedAt,
-    }));
+    const data = result[0];
+
+    const total = data?.total?.[0]?.count ?? 0;
+    const unreadCount = unreadResult[0]?.count ?? 0;
 
     return {
-        items,
+        items: data?.items ?? [],
         pagination: {
             page: input.page,
             limit: input.limit,
@@ -449,6 +500,7 @@ export async function listNotifications(userId: string, input: ListNotifications
         unreadCount,
     };
 }
+
 
 // -----------------------------------------------------
 // Mark one notification read/unread

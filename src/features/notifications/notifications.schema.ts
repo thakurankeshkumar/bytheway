@@ -24,7 +24,18 @@ const platformRoleSchema = z.enum([
 const baseNotificationSchema = z.object({
     title: z.string().trim().min(2).max(150),
     message: z.string().trim().min(1).max(5000),
-    actionUrl: z.string().trim().max(2048).nullable().optional(),
+    actionUrl: z.string()
+        .trim()
+        .max(2048)
+        .refine(
+            (value) =>
+                value.startsWith("/") &&
+                !value.startsWith("//") &&
+                !value.includes("\\"),
+            "Action URL must be a safe relative application path."
+        )
+        .nullable()
+        .optional(),
     expiresAt: z.coerce.date().nullable().optional(),
 });
 
