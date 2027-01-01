@@ -15,6 +15,7 @@
   "dependencies": {
     "@better-auth/mongo-adapter": "^1.7.32",
     "better-auth": "^1.7.32",
+    "jsonwebtoken": "^9.0.3",
     "lucide-react": "^1.97.0",
     "mongodb": "^7.10.1",
     "mongoose": "^9.14.1",
@@ -25,6 +26,7 @@
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",
+    "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^24.19.5",
     "@types/react": "^19",
     "@types/react-dom": "^19",
