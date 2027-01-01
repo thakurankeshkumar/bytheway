@@ -70,7 +70,7 @@ const projectSchema = new Schema({
         type: Number,
         default: 0
     },
-}, { timestamps: true, strict: "throw" })
+}, { timestamps: true, strict: "throw", collection: "projects" })
 
 projectSchema.index({ ownerId: 1, deletedAt: 1 })
 projectSchema.index({ status: 1, deletedAt: 1 })
