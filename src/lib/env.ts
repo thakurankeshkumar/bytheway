@@ -4,7 +4,8 @@ const envSchema = z.object({
     MONGODB_URI: z.string().min(1, "MONGODB_URI is required"),
     MONGODB_DB: z.string().min(1, "MONGODB_DB is required"),
     BETTER_AUTH_SECRET: z.string().min(32, "BETTER_AUTH_SECRET must be at least 32 characters"),
-    BETTER_AUTH_URL: z.string().url("BETTER_AUTH_URL must be a valid URL")
+    BETTER_AUTH_URL: z.string().url("BETTER_AUTH_URL must be a valid URL"),
+    BYTHEWAY_MASTER_KEY: z.string().min(1),
 });
 
 
