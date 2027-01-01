@@ -2,9 +2,11 @@ import { Types } from "mongoose";
 
 import { connectDB } from "@/lib/db/mongoose";
 import { Secret } from "@/models/Secret.model";
+import { AuditEvent } from "@/models/AuditEvent.model";
 import { Environment } from "@/models/Environment.model";
 import { ProjectMember } from "@/models/ProjectMember.model";
 import { encryptSecret, decryptSecret } from "@/lib/security/secrets";
+import { checkSecretRevealLimit } from "@/lib/security/secret-rate-limit";
 
 export class SecretError extends Error {
     constructor(message: string, public status: number) {
@@ -25,8 +27,68 @@ function contextFor(
     return `${projectId}:${environmentId}:${secretId}`;
 }
 
+async function writeSecretAudit(
+    actorId: string,
+    projectId: string,
+    action: string,
+    targetId: string | null,
+    metadata: Record<string, unknown> = {}
+) {
+    try {
+        await AuditEvent.create({
+            actorId: new Types.ObjectId(actorId),
+            action,
+            category: "secret",
+            targetType: "secret",
+            targetId,
+            projectId: new Types.ObjectId(projectId),
+            metadata,
+        });
+    } catch (error) {
+        // Audit failure must not expose secret data or break the operation.
+        console.error("Secret audit event failed:", error);
+    }
+}
+
+function decryptStoredSecret(
+    secret: {
+        ciphertext: string;
+        nonce: string;
+        authTag: string;
+        wrappedDEK: string;
+        keyVersion: number;
+    },
+    projectId: string,
+    environmentId: string,
+    secretId: string
+) {
+    return decryptSecret(
+        {
+            ciphertext: secret.ciphertext,
+            nonce: secret.nonce,
+            authTag: secret.authTag,
+            wrappedDEK: secret.wrappedDEK,
+            keyVersion: secret.keyVersion,
+        },
+        contextFor(projectId, environmentId, secretId)
+    );
+}
+
+function formatEnvValue(value: string) {
+    // Double-quoted dotenv value with escaped special characters.
+    return `"${value
+        .replace(/\\/g, "\\\\")
+        .replace(/"/g, '\\"')
+        .replace(/\r/g, "\\r")
+        .replace(/\n/g, "\\n")}"`;
+}
+
 async function getSecretPermission(userId: string, projectId: string, environmentId: string) {
-    if (!validId(projectId) || !validId(environmentId)) {
+    if (
+        !validId(projectId) ||
+        !validId(environmentId) ||
+        !validId(userId)
+    ) {
         throw new SecretError("Invalid resource ID.", 400);
     }
 
@@ -154,6 +216,13 @@ export async function createSecret(
             updatedBy: new Types.ObjectId(userId),
         });
 
+        await writeSecretAudit(
+            userId,
+            projectId,
+            "secret_created",
+            secret._id.toString(),
+            { environmentId, key: secret.key }
+        );
         return {
             id: secret._id.toString(),
             key: secret.key,
@@ -199,6 +268,15 @@ export async function revealSecret(
         throw new SecretError("Invalid secret ID.", 400);
     }
 
+    const rateLimit = await checkSecretRevealLimit(userId, secretId);
+
+    if (!rateLimit.allowed) {
+        throw new SecretError(
+            "Too many reveal attempts. Please try again later.",
+            429
+        );
+    }
+
     const secret = await Secret.findOne({
         _id: secretId,
         projectId,
@@ -220,6 +298,14 @@ export async function revealSecret(
             keyVersion: secret.keyVersion,
         },
         contextFor(projectId, environmentId, secretId)
+    );
+
+    await writeSecretAudit(
+        userId,
+        projectId,
+        "secret_revealed",
+        secret._id.toString(),
+        { environmentId, key: secret.key }
     );
 
     return {
@@ -276,6 +362,14 @@ export async function updateSecret(
         throw new SecretError("Secret not found.", 404);
     }
 
+    await writeSecretAudit(
+        userId,
+        projectId,
+        "secret_updated",
+        secret._id.toString(),
+        { environmentId, key: secret.key }
+    );
+
     return {
         id: secret._id.toString(),
         key: secret.key,
@@ -316,8 +410,89 @@ export async function deleteSecret(
         throw new SecretError("Secret not found.", 404);
     }
 
+    await writeSecretAudit(
+        userId,
+        projectId,
+        "secret_deleted",
+        secret._id.toString(),
+        { environmentId, key: secret.key }
+    );
+
     return {
         id: secret._id.toString(),
         deleted: true,
+    };
+}
+
+
+export async function exportEnvironmentSecrets(userId: string, projectId: string, environmentId: string) {
+    await connectDB();
+
+    const permission = await getSecretPermission(
+        userId,
+        projectId,
+        environmentId
+    );
+
+    if (!permission.canExport) {
+        throw new SecretError(
+            "You cannot export secrets from this environment.",
+            403
+        );
+    }
+
+    const secrets = await Secret.find({
+        projectId,
+        environmentId,
+    })
+        .select(
+            "+ciphertext +nonce +authTag +wrappedDEK +keyVersion key"
+        )
+        .sort({ keyNormalized: 1 })
+        .lean();
+
+    const lines = secrets.map((secret) => {
+        const secretId = secret._id.toString();
+
+        const value = decryptStoredSecret(
+            {
+                ciphertext: secret.ciphertext,
+                nonce: secret.nonce,
+                authTag: secret.authTag,
+                wrappedDEK: secret.wrappedDEK,
+                keyVersion: secret.keyVersion,
+            },
+            projectId,
+            environmentId,
+            secretId
+        );
+
+        return `${secret.key}=${formatEnvValue(value)}`;
+    });
+
+    const content = [
+        "# ByTheWay environment export",
+        "# Keep this file private. It contains sensitive credentials.",
+        "",
+        ...lines,
+        "",
+    ].join("\n");
+
+    await writeSecretAudit(
+        userId,
+        projectId,
+        "secret_exported",
+        null,
+        {
+            environmentId,
+            secretCount: secrets.length,
+        }
+    );
+
+    return {
+        content,
+        filename: ".env",
+        contentType: "text/plain; charset=utf-8",
+        secretCount: secrets.length,
     };
 }
