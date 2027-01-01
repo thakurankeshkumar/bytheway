@@ -2,7 +2,6 @@ import { Types } from "mongoose";
 
 import { connectDB } from "@/lib/db/mongoose";
 import { Environment } from "@/models/Environment.model";
-import { Project } from "@/models/Project.model";
 import { ProjectMember } from "@/models/ProjectMember.model";
 import { AuditEvent } from "@/models/AuditEvent.model";
 
